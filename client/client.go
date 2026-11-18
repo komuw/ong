@@ -26,6 +26,48 @@ const (
 	defaultTimeout = 2 * 3 * time.Second
 )
 
+var publicIPv6Prefix = netip.MustParsePrefix("2000::/3") //nolint:gochecknoglobals
+
+// Sources:
+//   - https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml
+//   - https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml
+var nonPublicAddressPrefixes = [...]netip.Prefix{ //nolint:gochecknoglobals
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.31.196.0/24"),
+	netip.MustParsePrefix("192.52.193.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("192.175.48.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("::ffff:0:0:0/96"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("100:0:0:1::/64"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2620:4f:8000::/48"),
+	netip.MustParsePrefix("3fff::/20"),
+	netip.MustParsePrefix("5f00::/16"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("fec0::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+}
+
 // Some of the code here is inspired by(or taken from):
 //   (a) https://www.agwa.name/blog/post/preventing_server_side_request_forgery_in_golang whose license(CC0 Public Domain) can be found here: https://creativecommons.org/publicdomain/zero/1.0
 //   (b) https://www.agwa.name/blog/post/preventing_server_side_request_forgery_in_golang/media/ipaddress.go
@@ -36,6 +78,10 @@ const (
 // Safe creates a http client that has some good defaults & is safe from server-side request forgery (SSRF).
 // It also logs requests and responses using [log.Logger]
 // The timeout is optional.
+//
+// Safe uses [http.ProxyFromEnvironment]. When a proxy is configured, the SSRF address checks validate
+// the proxy address instead of the request destination. Use only a trusted proxy that applies an
+// equivalent destination policy.
 func Safe(l *slog.Logger, timeout ...time.Duration) *http.Client {
 	t := defaultTimeout
 	if len(timeout) > 0 {
@@ -62,13 +108,7 @@ func new(ssrfSafe bool, timeout time.Duration, l *slog.Logger) *http.Client {
 		// - propagation of logging contexts, metric context or other metadata down to the callback.
 		// - cancellation if the callback potentially does I/O.
 		//
-		// ControlContext is called after creating the network connection but before actually dialing.
-		// Thus the Safe http client is still vulnerable to ssrf attacks in:
-		// (a) http redirection: Since we only validate the initial request, an attacker can redirect it to an internal address and bypass validation of subsequent requests.
-		// (b) dns rebinding: An attacker can return a safe IP in the first DNS lookup and a private IP in the second lookup to bypass validation.
-		// see:
-		//  (i) https://dropbox.tech/security/bug-bounty-program-ssrf-attack
-		//  (ii) https://github.com/komuw/ong/issues/221
+		// ControlContext validates each resolved address after creating the socket and before dialing it.
 		ControlContext: ssrfSocketControl(ssrfSafe),
 		// see: net.DefaultResolver
 		Resolver: &net.Resolver{
@@ -159,23 +199,39 @@ func ssrfSocketControl(ssrfSafe bool) func(ctx context.Context, network, address
 func isSafeAddress(address string) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s split address %q: %w", errPrefix, address, err)
 	}
 
 	addr, err := netip.ParseAddr(host)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s parse address %q: %w", errPrefix, host, err)
 	}
 
-	if addr.IsLoopback() {
-		return fmt.Errorf("%s address %s IsLoopback", errPrefix, addr)
-	}
-	if addr.IsLinkLocalUnicast() {
-		return fmt.Errorf("%s address %s IsLinkLocalUnicast", errPrefix, addr)
-	}
-	if addr.IsPrivate() {
-		return fmt.Errorf("%s address %s IsPrivate", errPrefix, addr)
+	if !isPublicAddress(addr) {
+		return fmt.Errorf("%s address %s is not public", errPrefix, addr)
 	}
 
 	return nil
+}
+
+func isPublicAddress(addr netip.Addr) bool {
+	if addr.Zone() != "" {
+		return false
+	}
+
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
+		return false
+	}
+	if addr.Is6() && !publicIPv6Prefix.Contains(addr) {
+		return false
+	}
+
+	for _, prefix := range nonPublicAddressPrefixes {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+
+	return true
 }
