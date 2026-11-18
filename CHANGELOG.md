@@ -3,8 +3,26 @@
 Most recent version is listed first.  
 
 
+# v0.1.28
+- ong/client: Make `Safe` reject non-public and special-purpose IPv4 and IPv6 addresses. Document the proxy trust requirements: https://github.com/komuw/ong/commit/8e7044bff27f94c14138fc835e62088a1b687ec9
+- Update dependencies: https://github.com/komuw/ong/commit/a7dc3e7efdc45e40c9f521b5416f84a68a028d1b
+
+# v0.1.27
+- ong/cookie: Preserve quoted-cookie state and return the authenticated expiry from `GetEncrypted`: https://github.com/komuw/ong/commit/20e110895423c9d09b46661fbdc061aaed7a1b15
+- ong/cookie: Fix encrypted session cookies so that a zero max age does not cause immediate expiry: https://github.com/komuw/ong/commit/966f12784c744636a988af52bcf19208c83a8a7d
+- Update `golang.org/x/net`: https://github.com/komuw/ong/commit/966f12784c744636a988af52bcf19208c83a8a7d
+
+# v0.1.26
+- ong/automax: Set `GOMEMLIMIT` from Linux cgroup memory limits, including systemd. Remove `SetCpu`; the Go runtime handles `GOMAXPROCS` from cgroup CPU limits: https://github.com/komuw/ong/commit/672b2cc5aff8e8b6576cce67d40f679b6a324ff5
+
+# v0.1.25
+- ong/config: Fix local development CA validity checks and install the CA into the user's NSS database without sudo: https://github.com/komuw/ong/commit/7ba950b7e8261b8ede40fdf9c5007b761432716a
+
+# v0.1.24
+- Correct the v0.1.23 commit link: https://github.com/komuw/ong/commit/3369f8831dcabd36985cfa702a2765e123467382
+
 # v0.1.23
-- ong/middleware: Redirect www to bare variant if bare is configured domain. And vice versa : https://github.com/komuw/ong/commit/e56bcbce86546e3acaf36b378e96a99e916bd4b4 
+- ong/middleware: Redirect between bare and `www` domain variants, and allow ACME certificates for both variants: https://github.com/komuw/ong/commit/e56bcbce86546e3acaf36b378e96a99e916bd4b4
 
 # v0.1.22
 - ong/middleware: Fix bugs in implementation of http.ResponseWriter: https://github.com/komuw/ong/pull/505 
