@@ -3,6 +3,9 @@
 Most recent version is listed first.  
 
 
+# v0.1.30
+- ong/mux: Compare all path segments instead of only the first segment: https://github.com/komuw/ong/commit/99d159cb7ec14cfa312cbf92898198a510ab7a7c 
+
 # v0.1.28
 - ong/client: Make `Safe` reject non-public and special-purpose IPv4 and IPv6 addresses. Document the proxy trust requirements: https://github.com/komuw/ong/commit/8e7044bff27f94c14138fc835e62088a1b687ec9
 - Update dependencies: https://github.com/komuw/ong/commit/a7dc3e7efdc45e40c9f521b5416f84a68a028d1b
