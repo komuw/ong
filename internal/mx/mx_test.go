@@ -535,6 +535,171 @@ func TestConflicts(t *testing.T) {
 	})
 }
 
+func TestConflictEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	l := log.New(context.Background(), &bytes.Buffer{}, 500)
+
+	type rte struct {
+		pattern string
+		method  string
+	}
+
+	tests := []struct {
+		name     string
+		routes   []rte
+		conflict bool
+	}{
+		{
+			name:     "identical patterns",
+			routes:   []rte{{"/post/create", MethodGet}, {"/post/create", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "leading and trailing slashes are normalized",
+			routes:   []rte{{"/a/b/", MethodGet}, {"a/b", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "different methods same path",
+			routes:   []rte{{"/a/b", MethodGet}, {"/a/b", MethodPost}},
+			conflict: true,
+		},
+		{
+			name:     "static and param in last segment",
+			routes:   []rte{{"/post/create", MethodGet}, {"/post/:id", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "params with different names",
+			routes:   []rte{{"/post/:id", MethodGet}, {"/post/:slug", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "flexible pattern and single segment",
+			routes:   []rte{{"/*", MethodGet}, {"/hi", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "flexible pattern and single param",
+			routes:   []rte{{"/*", MethodGet}, {"/:id", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "only params",
+			routes:   []rte{{"/:a/:b", MethodGet}, {"/:c/:d", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "param in first segment and static",
+			routes:   []rte{{"/:id", MethodGet}, {"/about", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "param in first segment and same remaining segments",
+			routes:   []rte{{"/:lang/about", MethodGet}, {"/en/about", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "root and single param",
+			routes:   []rte{{"/", MethodGet}, {"/:id", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "user route that matches ong acme route",
+			routes:   []rte{{"/:a/:b/:c", MethodGet}, {"/.well-known/acme-challenge/:token", MethodAll}},
+			conflict: true,
+		},
+		{
+			name:     "third route conflicts with first",
+			routes:   []rte{{"/a/:id", MethodGet}, {"/b", MethodGet}, {"/a/xyz", MethodGet}},
+			conflict: true,
+		},
+		{
+			name:     "different static segments",
+			routes:   []rte{{"/a/b", MethodGet}, {"/a/c", MethodGet}},
+			conflict: false,
+		},
+		{
+			name:     "matching is case sensitive",
+			routes:   []rte{{"/Post", MethodGet}, {"/post", MethodGet}},
+			conflict: false,
+		},
+		{
+			name:     "different number of segments",
+			routes:   []rte{{"/post/:id", MethodGet}, {"/post/:id/comments", MethodGet}},
+			conflict: false,
+		},
+		{
+			name:     "static prefix of param route",
+			routes:   []rte{{"/post", MethodGet}, {"/post/:id", MethodGet}},
+			conflict: false,
+		},
+		{
+			name:     "params with different first segment",
+			routes:   []rte{{"/user/:id", MethodGet}, {"/post/:id", MethodGet}},
+			conflict: false,
+		},
+		{
+			name:     "root and static",
+			routes:   []rte{{"/", MethodGet}, {"/about", MethodGet}},
+			conflict: false,
+		},
+		{
+			name: "same first segment and different static segment after it",
+			routes: []rte{
+				{"/.well-known/acme-challenge/:token", MethodAll},
+				{"/.well-known/oauth-protected-resource/mcp", MethodGet},
+			},
+			conflict: false,
+		},
+		{
+			name:     "param in middle and different last segment",
+			routes:   []rte{{"/api/:version/users", MethodGet}, {"/api/v1/posts", MethodGet}},
+			conflict: false,
+		},
+		{
+			name:     "param in first segment and different last segment",
+			routes:   []rte{{"/:lang/about", MethodGet}, {"/en/contact", MethodGet}},
+			conflict: false,
+		},
+		{
+			name: "ong internal routes",
+			routes: []rte{
+				{"/.well-known/acme-challenge/:token", MethodAll},
+				{"/debug/pprof", MethodAll},
+				{"/debug/pprof/:part", MethodAll},
+			},
+			conflict: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			routes := []Route{}
+			for _, r := range tt.routes {
+				rt, err := NewRoute(r.pattern, r.method, someMuxHandler("msg"))
+				attest.Ok(t, err)
+				routes = append(routes, rt)
+			}
+
+			_, err := New(
+				config.WithOpts("localhost", 443, tst.SecretKey(), config.DirectIpStrategy, l),
+				nil,
+				routes...,
+			)
+			if tt.conflict {
+				attest.Error(t, err)
+				attest.Subsequence(t, err.Error(), "would conflict")
+			} else {
+				attest.Ok(t, err)
+			}
+		})
+	}
+}
+
 func TestMuxFlexiblePattern(t *testing.T) {
 	t.Parallel()
 

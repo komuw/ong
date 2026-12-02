@@ -203,14 +203,11 @@ func detectConflict(m Muxer) error {
 				continue
 			}
 
-			existingSegments := rt.segments
-			sameLen := len(incomingSegments) == len(existingSegments)
-			if !sameLen {
-				// no conflict
+			if !segmentsConflict(incomingSegments, rt.segments) {
 				continue
 			}
 
-			errMsg := fmt.Errorf(`
+			return fmt.Errorf(`
 You are trying to add
   pattern: %s
   method: %s
@@ -227,24 +224,35 @@ already exists and would conflict`,
 				strings.ToUpper(rt.method),
 				getfunc(rt.originalHandler),
 			)
-
-			if len(existingSegments) == 1 && existingSegments[0] == "*" && len(incomingSegments) > 0 {
-				return errMsg
-			}
-
-			if pattern == rt.pattern {
-				return errMsg
-			}
-
-			if strings.Contains(pattern, ":") && (incomingSegments[0] == existingSegments[0]) {
-				return errMsg
-			}
-
-			if strings.Contains(rt.pattern, ":") && (incomingSegments[0] == existingSegments[0]) {
-				return errMsg
-			}
 		}
 	}
 
 	return nil
+}
+
+// segmentsConflict reports whether a request path can match both a and b.
+// Two segments match if they are equal or if one of them is a path parameter.
+//
+// The comparison is case sensitive. The path component of a URI is case sensitive, see:
+//   - https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.1
+//   - https://www.rfc-editor.org/rfc/rfc9110#section-4.2.3
+//
+// Thus /post and /Post do not conflict.
+func segmentsConflict(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	if len(a) == 1 && (a[0] == "*" || b[0] == "*") {
+		return true
+	}
+
+	for i := range a {
+		if a[i] == b[i] || strings.HasPrefix(a[i], ":") || strings.HasPrefix(b[i], ":") {
+			continue
+		}
+		return false
+	}
+
+	return true
 }
