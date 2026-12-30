@@ -12,7 +12,7 @@ import (
 //	(a) https://github.com/realclientip/realclientip-go whose license(BSD Zero Clause License) can be found here: https://github.com/realclientip/realclientip-go/blob/v1.0.0/LICENSE
 //
 
-// ClientIP returns the "real" client IP address. This will be based on the [ClientIPstrategy] that you chose.
+// ClientIP returns the "real" client IP address. This will be based on the [ClientIpStrategy] that you chose.
 //
 // Warning: This should be used with caution. Clients CAN easily spoof IP addresses.
 // Fetching the "real" client is done in a best-effort basis and can be [grossly inaccurate & precarious].
@@ -31,17 +31,17 @@ func ClientIP(r *http.Request) string {
 // Fetching the "real" client is done in a best-effort basis and can be [grossly inaccurate & precarious].
 //
 // [grossly inaccurate & precarious]: https://adam-p.ca/blog/2022/03/x-forwarded-for/
-func clientIP(wrappedHandler http.Handler, strategy config.ClientIPstrategy) http.HandlerFunc {
+func clientIP(wrappedHandler http.Handler, clientIpStrategy config.ClientIpStrategy) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var clientAddr string
-		switch v := strategy; v {
+		switch v := clientIpStrategy; v {
 		case config.DirectIpStrategy:
 			clientAddr = clientip.DirectAddress(r.RemoteAddr)
 		case config.LeftIpStrategy:
 			clientAddr = clientip.Leftmost(r.Header)
 		case config.RightIpStrategy:
 			clientAddr = clientip.Rightmost(r.Header)
-		case config.ProxyStrategy:
+		case config.ProxyIpStrategy:
 			clientAddr = clientip.ProxyHeader(r.Header)
 		default:
 			// treat everything else as a `singleIP` strategy

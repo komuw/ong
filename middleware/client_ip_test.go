@@ -55,19 +55,19 @@ func TestClientIP(t *testing.T) {
 		t.Parallel()
 
 		tests := []struct {
-			name     string
-			strategy config.ClientIPstrategy
-			req      func() *http.Request
-			expected string
+			name             string
+			clientIpStrategy config.ClientIpStrategy
+			req              func() *http.Request
+			expected         string
 		}{
 			{
-				name:     "DirectIpStrategy",
-				strategy: config.DirectIpStrategy,
-				req:      func() *http.Request { return httptest.NewRequest(http.MethodGet, "/someUri", nil) },
+				name:             "DirectIpStrategy",
+				clientIpStrategy: config.DirectIpStrategy,
+				req:              func() *http.Request { return httptest.NewRequest(http.MethodGet, "/someUri", nil) },
 			},
 			{
-				name:     "SingleIpStrategy",
-				strategy: config.SingleIpStrategy("Fly-Client-IP"),
+				name:             "SingleIpStrategy",
+				clientIpStrategy: config.SingleIpStrategy("Fly-Client-IP"),
 				req: func() *http.Request {
 					r := httptest.NewRequest(http.MethodGet, "/someUri", nil)
 					r.Header.Add("Fly-Client-IP", publicIP)
@@ -76,8 +76,8 @@ func TestClientIP(t *testing.T) {
 				expected: publicIP,
 			},
 			{
-				name:     "LeftIpStrategy",
-				strategy: config.LeftIpStrategy,
+				name:             "LeftIpStrategy",
+				clientIpStrategy: config.LeftIpStrategy,
 				req: func() *http.Request {
 					r := httptest.NewRequest(http.MethodGet, "/someUri", nil)
 					r.Header.Add(xForwardedForHeader, publicIP)
@@ -86,8 +86,8 @@ func TestClientIP(t *testing.T) {
 				expected: publicIP,
 			},
 			{
-				name:     "RightIpStrategy",
-				strategy: config.RightIpStrategy,
+				name:             "RightIpStrategy",
+				clientIpStrategy: config.RightIpStrategy,
 				req: func() *http.Request {
 					r := httptest.NewRequest(http.MethodGet, "/someUri", nil)
 					r.Header.Add(xForwardedForHeader, publicIP)
@@ -96,8 +96,8 @@ func TestClientIP(t *testing.T) {
 				expected: publicIP,
 			},
 			{
-				name:     "ProxyStrategy",
-				strategy: config.ProxyStrategy,
+				name:             "ProxyIpStrategy",
+				clientIpStrategy: config.ProxyIpStrategy,
 				req: func() *http.Request {
 					r := httptest.NewRequest(http.MethodGet, "/someUri", nil)
 					r.Header.Add(proxyHeader,
@@ -115,7 +115,7 @@ func TestClientIP(t *testing.T) {
 				t.Parallel()
 
 				msg := "hello"
-				wrappedHandler := clientIP(someClientIpHandler(msg), tt.strategy)
+				wrappedHandler := clientIP(someClientIpHandler(msg), tt.clientIpStrategy)
 				rec := httptest.NewRecorder()
 				req := tt.req()
 				wrappedHandler.ServeHTTP(rec, req)

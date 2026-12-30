@@ -3,6 +3,15 @@
 Most recent version is listed first.  
 
 
+# Unreleased
+- ong/config: Use one name for each option. These are breaking changes:
+  - `Opts.DrainTimeout` is now `Opts.DrainDuration`.
+  - `ClientIPstrategy` is now `ClientIpStrategy`.
+  - `Opts.Strategy` is now `Opts.ClientIpStrategy`.
+  - `ProxyStrategy` is now `ProxyIpStrategy`.
+  - `Opts.Tls.Hosts` is now `Opts.Tls.TlsHosts`.
+- ong/server: The shutdown log message now uses `drainDuration` instead of `shutdownDuration`.
+
 # v0.1.30
 - ong/mux: Compare all path segments instead of only the first segment: https://github.com/komuw/ong/commit/99d159cb7ec14cfa312cbf92898198a510ab7a7c 
 

@@ -98,7 +98,7 @@ const (
 // [replay attacks]: https://en.wikipedia.org/wiki/Replay_attack
 func DefaultSessionAntiReplayFunc(r http.Request) string { return "" }
 
-// ClientIPstrategy is a middleware option that describes the strategy to use when fetching the client's IP address.
+// ClientIpStrategy is a middleware option that describes the strategy to use when fetching the client's IP address.
 //
 // Warning: This should be used with caution. Clients CAN easily spoof IP addresses.
 // Fetching the "real" client is done in a best-effort basis and can be [grossly inaccurate & precarious].
@@ -106,7 +106,7 @@ func DefaultSessionAntiReplayFunc(r http.Request) string { return "" }
 // Proceed at your own risk.
 //
 // [grossly inaccurate & precarious]: https://adam-p.ca/blog/2022/03/x-forwarded-for/
-type ClientIPstrategy = clientip.ClientIPstrategy
+type ClientIpStrategy = clientip.ClientIpStrategy
 
 // clientip middleware.
 const (
@@ -120,18 +120,18 @@ const (
 	// RightIpStrategy derives the client IP from the rightmost valid & non-private IP address in the `X-Fowarded-For` or `Forwarded` header.
 	RightIpStrategy = clientip.RightIpStrategy
 
-	// ProxyStrategy derives the client IP from the [PROXY protocol v1].
+	// ProxyIpStrategy derives the client IP from the [PROXY protocol v1].
 	// This should be used when your application is behind a TCP proxy that uses the v1 PROXY protocol.
 	//
 	// [PROXY protocol v1]: https://www.haproxy.org/download/2.8/doc/proxy-protocol.txt
-	ProxyStrategy = clientip.ProxyStrategy
+	ProxyIpStrategy = clientip.ProxyIpStrategy
 )
 
 // SingleIpStrategy derives the client IP from http header headerName.
 //
 // headerName MUST NOT be either `X-Forwarded-For` or `Forwarded`.
 // It can be something like `CF-Connecting-IP`, `Fastly-Client-IP`, `Fly-Client-IP`, etc; depending on your usecase.
-func SingleIpStrategy(headerName string) ClientIPstrategy {
+func SingleIpStrategy(headerName string) ClientIpStrategy {
 	return clientip.SingleIpStrategy(headerName)
 }
 
@@ -202,15 +202,15 @@ func (o Opts) GoString() string {
 // It panics on error.
 //
 // domain is the domain name of your website. It can be an exact domain, subdomain or wildcard.
-// port is the TLS port where the server will listen on. Http requests will also redirected to that port.
+// httpsPort is the TLS port where the server will listen on. Http requests will also redirected to that port.
 //
 // logger is an [slog.Logger] that will be used for logging. It is used in the server, it's use in middlewares is only if [logFunc] is nil.
 //
 // secretKey is used for securing signed data. It should be unique & kept secret.
 // If it becomes compromised, generate a new one and restart your application using the new one.
 //
-// strategy is the algorithm to use when fetching the client's IP address; see [ClientIPstrategy].
-// It is important to choose your strategy carefully, see the warning in [ClientIPstrategy].
+// clientIpStrategy is the algorithm to use when fetching the client's IP address; see [ClientIpStrategy].
+// It is important to choose your strategy carefully, see the warning in [ClientIpStrategy].
 //
 // logFunc is a function that dictates what/how middleware is going to log. It is also used to log any recovered panics in the middleware.
 // This function is not used in the server.
@@ -252,7 +252,7 @@ func (o Opts) GoString() string {
 // readTimeout is the maximum duration a server will use for reading the entire request, including the body.
 // writeTimeout is the maximum duration before a server times out writes of the response.
 // idleTimeout is the maximum amount of time to wait for the next request when keep-alives are enabled.
-// drainTimeout is the duration to wait for after receiving a shutdown signal and actually starting to shutdown the server.
+// drainDuration is the duration to wait for after receiving a shutdown signal and actually starting to shutdown the server.
 // This is important especially in applications running in places like kubernetes.
 //
 // certFile is a path to a tls certificate.
@@ -276,12 +276,12 @@ func (o Opts) GoString() string {
 func New(
 	// common
 	domain string,
-	port uint16,
+	httpsPort uint16,
 	logger *slog.Logger,
 
 	// middleware
 	secretKey string,
-	strategy ClientIPstrategy,
+	clientIpStrategy ClientIpStrategy,
 	logFunc func(r http.Request, response http.Header, statusCode int, fields []any),
 	rateLimit float64,
 	loadShedSamplingPeriod time.Duration,
@@ -304,7 +304,7 @@ func New(
 	readTimeout time.Duration,
 	writeTimeout time.Duration,
 	idleTimeout time.Duration,
-	drainTimeout time.Duration,
+	drainDuration time.Duration,
 	certFile string,
 	keyFile string,
 	acmeEmail string,
@@ -314,10 +314,10 @@ func New(
 ) Opts {
 	middlewareOpts, err := newMiddlewareOpts(
 		domain,
-		port,
+		httpsPort,
 		logger,
 		secretKey,
-		strategy,
+		clientIpStrategy,
 		logFunc,
 		rateLimit,
 		loadShedSamplingPeriod,
@@ -342,14 +342,14 @@ func New(
 		middlewareOpts: middlewareOpts,
 		serverOpts: newServerOpts(
 			domain,
-			port,
+			httpsPort,
 			maxBodyBytes,
 			serverLogLevel,
 			readHeaderTimeout,
 			readTimeout,
 			writeTimeout,
 			idleTimeout,
-			drainTimeout,
+			drainDuration,
 			certFile,
 			keyFile,
 			acmeEmail,
@@ -369,7 +369,7 @@ func WithOpts(
 	domain string,
 	httpsPort uint16,
 	secretKey string,
-	strategy ClientIPstrategy,
+	clientIpStrategy ClientIpStrategy,
 	logger *slog.Logger,
 	// server
 ) Opts {
@@ -383,7 +383,7 @@ func WithOpts(
 
 		// middleware
 		secretKey,
-		strategy,
+		clientIpStrategy,
 		nil,
 		DefaultRateLimit,
 		DefaultLoadShedSamplingPeriod,
@@ -485,7 +485,7 @@ func CertOpts(
 	// middleware
 	domain string,
 	secretKey string,
-	strategy ClientIPstrategy,
+	clientIpStrategy ClientIpStrategy,
 	logger *slog.Logger,
 	// server
 	certFile string,
@@ -546,7 +546,7 @@ func AcmeOpts(
 	// middleware
 	domain string,
 	secretKey string,
-	strategy ClientIPstrategy,
+	clientIpStrategy ClientIpStrategy,
 	logger *slog.Logger,
 	// server
 	acmeEmail string,
@@ -607,7 +607,7 @@ func LetsEncryptOpts(
 	// middleware
 	domain string,
 	secretKey string,
-	strategy ClientIPstrategy,
+	clientIpStrategy ClientIpStrategy,
 	logger *slog.Logger,
 	// server
 	acmeEmail string,
@@ -682,9 +682,9 @@ type middlewareOpts struct {
 	// We thus need to make this field to be exported.
 	// - https://pkg.go.dev/fmt#:~:text=When%20printing%20a%20struct
 	// - https://go.dev/play/p/wL2gqumZ23b
-	SecretKey secureKey
-	Strategy  ClientIPstrategy
-	LogFunc   func(r http.Request, response http.Header, statusCode int, fields []any)
+	SecretKey        secureKey
+	ClientIpStrategy ClientIpStrategy
+	LogFunc          func(r http.Request, response http.Header, statusCode int, fields []any)
 
 	// ratelimit
 	RateLimit float64
@@ -719,7 +719,7 @@ func (m middlewareOpts) String() string {
   Domain: %s,
   HttpsPort: %d,
   SecretKey: %s,
-  Strategy: %v,
+  ClientIpStrategy: %v,
   RateLimit: %v,
   LoadShedSamplingPeriod: %v,
   LoadShedMinSampleSize: %v,
@@ -738,7 +738,7 @@ func (m middlewareOpts) String() string {
 		m.Domain,
 		m.HttpsPort,
 		m.SecretKey,
-		m.Strategy,
+		m.ClientIpStrategy,
 		m.RateLimit,
 		m.LoadShedSamplingPeriod,
 		m.LoadShedMinSampleSize,
@@ -766,7 +766,7 @@ func newMiddlewareOpts(
 	httpsPort uint16,
 	logger *slog.Logger,
 	secretKey string,
-	strategy ClientIPstrategy,
+	clientIpStrategy ClientIpStrategy,
 	logFunc func(r http.Request, response http.Header, statusCode int, fields []any),
 	rateLimit float64,
 	loadShedSamplingPeriod time.Duration,
@@ -815,7 +815,7 @@ func newMiddlewareOpts(
 		if err := validateAllowedMethods(allowedMethods); err != nil {
 			return middlewareOpts{}, err
 		}
-		if err := validateAllowedRequestHeaders(allowedHeaders); err != nil {
+		if err := validateAllowedHeaders(allowedHeaders); err != nil {
 			return middlewareOpts{}, err
 		}
 		if err := validateAllowCredentials(allowCredentials, allowedOrigins, allowedMethods, allowedHeaders); err != nil {
@@ -834,12 +834,12 @@ func newMiddlewareOpts(
 	}
 
 	return middlewareOpts{
-		Domain:    domain,
-		HttpsPort: httpsPort,
-		Logger:    logger,
-		SecretKey: secureKey(secretKey),
-		Strategy:  strategy,
-		LogFunc:   logFunc,
+		Domain:           domain,
+		HttpsPort:        httpsPort,
+		Logger:           logger,
+		SecretKey:        secureKey(secretKey),
+		ClientIpStrategy: clientIpStrategy,
+		LogFunc:          logFunc,
 
 		// ratelimiter
 		RateLimit: rateLimit,
@@ -875,11 +875,11 @@ type tlsOpts struct {
 	KeyFile  string
 	// if acmeEmail is present, tls will be served from ACME certificates.
 	AcmeEmail string
-	// Hosts can contain a wildcard.
+	// TlsHosts can contain a wildcard.
 	// However, the certificate issued will NOT be wildcard certs; since letsencrypt only issues wildcard certs via DNS-01 challenge
 	// Instead, we'll get a certificate per subdomain.
 	// see; https://letsencrypt.org/docs/faq/#does-let-s-encrypt-issue-wildcard-certificates
-	Hosts []string
+	TlsHosts []string
 	// URL of the ACME certificate authority's directory endpoint.
 	AcmeDirectoryUrl      string
 	ClientCertificatePool *x509.CertPool
@@ -891,14 +891,14 @@ func (t tlsOpts) String() string {
   CertFile: %v,
   KeyFile: %v,
   AcmeEmail: %v,
-  Hosts: %v,
+  TlsHosts: %v,
   AcmeDirectoryUrl: %v,
   ClientCertificatePool: %v,
 }`,
 		t.CertFile,
 		t.KeyFile,
 		t.AcmeEmail,
-		t.Hosts,
+		t.TlsHosts,
 		t.AcmeDirectoryUrl,
 		t.ClientCertificatePool,
 	)
@@ -911,14 +911,14 @@ func (t tlsOpts) GoString() string {
 
 // serverOpts are the various parameters(optionals) that can be used to configure a HTTP server.
 type serverOpts struct {
-	port              uint16 // tcp port is a 16bit unsigned integer.
+	httpsPort         uint16 // tcp port is a 16bit unsigned integer.
 	MaxBodyBytes      uint64 // max size of request body allowed.
 	ServerLogLevel    slog.Level
 	ReadHeaderTimeout time.Duration
 	ReadTimeout       time.Duration
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
-	DrainTimeout      time.Duration
+	DrainDuration     time.Duration
 
 	Tls tlsOpts
 
@@ -932,14 +932,14 @@ type serverOpts struct {
 
 func newServerOpts(
 	domain string,
-	port uint16,
+	httpsPort uint16,
 	maxBodyBytes uint64,
 	serverLogLevel slog.Level,
 	readHeaderTimeout time.Duration,
 	readTimeout time.Duration,
 	writeTimeout time.Duration,
 	idleTimeout time.Duration,
-	drainTimeout time.Duration,
+	drainDuration time.Duration,
 	certFile string,
 	keyFile string,
 	acmeEmail string, // if present, tls will be served from acme certificates.
@@ -947,9 +947,9 @@ func newServerOpts(
 	acmeDirectoryUrl string,
 	clientCertificatePool *x509.CertPool,
 ) serverOpts {
-	serverPort := fmt.Sprintf(":%d", port)
+	serverPort := fmt.Sprintf(":%d", httpsPort)
 	host := "127.0.0.1"
-	if port == 80 || port == 443 {
+	if httpsPort == 80 || httpsPort == 443 {
 		// bind to both tcp4 and tcp6
 		// https://github.com/golang/go/issues/48723
 		host = "0.0.0.0"
@@ -957,8 +957,8 @@ func newServerOpts(
 	serverAddress := fmt.Sprintf("%s%s", host, serverPort)
 
 	httpPort := uint16(80)
-	if port != 443 {
-		httpPort = port - 1
+	if httpsPort != 443 {
+		httpPort = httpsPort - 1
 	}
 
 	if maxBodyBytes <= 0 {
@@ -977,20 +977,20 @@ func newServerOpts(
 	}
 
 	return serverOpts{
-		port:              port,
+		httpsPort:         httpsPort,
 		MaxBodyBytes:      maxBodyBytes,
 		ServerLogLevel:    serverLogLevel,
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
-		DrainTimeout:      drainTimeout,
+		DrainDuration:     drainDuration,
 
 		Tls: tlsOpts{
 			CertFile:              certFile,
 			KeyFile:               keyFile,
 			AcmeEmail:             acmeEmail,
-			Hosts:                 tlsHosts,
+			TlsHosts:              tlsHosts,
 			AcmeDirectoryUrl:      acmeDirectoryUrl,
 			ClientCertificatePool: clientCertificatePool,
 		},
@@ -1007,14 +1007,14 @@ func newServerOpts(
 // String implements [fmt.Stringer]
 func (s serverOpts) String() string {
 	return fmt.Sprintf(`serverOpts{
-  port: %v,
+  httpsPort: %v,
   MaxBodyBytes: %v,
   ServerLogLevel: %v,
   ReadHeaderTimeout: %v,
   ReadTimeout: %v,
   WriteTimeout: %v,
   IdleTimeout: %v,
-  DrainTimeout: %v,
+  DrainDuration: %v,
   Tls: %v,
   Host: %v,
   ServerPort: %v,
@@ -1022,14 +1022,14 @@ func (s serverOpts) String() string {
   Network: %v,
   HttpPort: %v,
 }`,
-		s.port,
+		s.httpsPort,
 		s.MaxBodyBytes,
 		s.ServerLogLevel,
 		s.ReadHeaderTimeout,
 		s.ReadTimeout,
 		s.WriteTimeout,
 		s.IdleTimeout,
-		s.DrainTimeout,
+		s.DrainDuration,
 		s.Tls,
 		s.Host,
 		s.ServerPort,
@@ -1048,7 +1048,7 @@ func (s serverOpts) GoString() string {
 // It was added for testing purposes.
 func (o Opts) Equal(other Opts) bool {
 	{
-		if o.serverOpts.port != other.serverOpts.port {
+		if o.serverOpts.httpsPort != other.serverOpts.httpsPort {
 			return false
 		}
 		if o.serverOpts.MaxBodyBytes != other.serverOpts.MaxBodyBytes {
@@ -1066,7 +1066,7 @@ func (o Opts) Equal(other Opts) bool {
 		if o.serverOpts.IdleTimeout != other.serverOpts.IdleTimeout {
 			return false
 		}
-		if o.serverOpts.DrainTimeout != other.serverOpts.DrainTimeout {
+		if o.serverOpts.DrainDuration != other.serverOpts.DrainDuration {
 			return false
 		}
 		if o.serverOpts.Host != other.serverOpts.Host {
@@ -1094,7 +1094,7 @@ func (o Opts) Equal(other Opts) bool {
 		if o.serverOpts.Tls.AcmeEmail != other.serverOpts.Tls.AcmeEmail {
 			return false
 		}
-		if !slices.Equal(o.serverOpts.Tls.Hosts, other.serverOpts.Tls.Hosts) {
+		if !slices.Equal(o.serverOpts.Tls.TlsHosts, other.serverOpts.Tls.TlsHosts) {
 			return false
 		}
 		if o.serverOpts.Tls.AcmeDirectoryUrl != other.serverOpts.Tls.AcmeDirectoryUrl {
@@ -1115,7 +1115,7 @@ func (o Opts) Equal(other Opts) bool {
 		if o.SecretKey != other.SecretKey {
 			return false
 		}
-		if o.Strategy != other.Strategy {
+		if o.ClientIpStrategy != other.ClientIpStrategy {
 			return false
 		}
 

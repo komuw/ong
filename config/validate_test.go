@@ -291,7 +291,7 @@ func TestValidateAllowedRequestHeaders(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := validateAllowedRequestHeaders(tt.allowedHeaders)
+			err := validateAllowedHeaders(tt.allowedHeaders)
 			if tt.succeeds {
 				attest.Ok(t, err)
 			} else {
