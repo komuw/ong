@@ -11,6 +11,8 @@ Most recent version is listed first.
   - `ProxyStrategy` is now `ProxyIpStrategy`.
   - `Opts.Tls.Hosts` is now `Opts.Tls.TlsHosts`.
 - ong/server: The shutdown log message now uses `drainDuration` instead of `shutdownDuration`.
+- ong/config: `CertOpts`, `AcmeOpts` and `LetsEncryptOpts` now use the client IP strategy that you give them. Before, they always used `DirectIpStrategy`.
+- ong/config: `Opts.Equal` now compares `ReadTimeout`.
 
 # v0.1.30
 - ong/mux: Compare all path segments instead of only the first segment: https://github.com/komuw/ong/commit/99d159cb7ec14cfa312cbf92898198a510ab7a7c 
