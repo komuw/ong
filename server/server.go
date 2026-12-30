@@ -107,7 +107,8 @@ func run(h http.Handler, o config.Opts, sigs <-chan os.Signal) error {
 	if errTc != nil {
 		return errTc
 	}
-	server := &http.Server{
+
+	mainSrv := &http.Server{
 		Addr:      o.ServerPort,
 		TLSConfig: tlsConf,
 
@@ -149,7 +150,7 @@ func run(h http.Handler, o config.Opts, sigs <-chan os.Signal) error {
 
 	redirectSrv := &http.Server{
 		Addr:              fmt.Sprintf("%s%s", o.Host, o.HttpPort),
-		Handler:           server.Handler,
+		Handler:           mainSrv.Handler,
 		ReadHeaderTimeout: o.ReadHeaderTimeout,
 		ReadTimeout:       o.ReadTimeout,
 		WriteTimeout:      o.WriteTimeout,
@@ -158,14 +159,20 @@ func run(h http.Handler, o config.Opts, sigs <-chan os.Signal) error {
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 
-	go serveRedirect(ctx, redirectSrv, o)
+	redirectDone := make(chan struct{})
+	go func() {
+		defer close(redirectDone)
+		serveRedirect(ctx, redirectSrv, o)
+	}()
 
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- serve(ctx, server, o) }()
+	go func() { serveErr <- serve(ctx, mainSrv, o) }()
 
 	select {
 	case err := <-serveErr:
-		return errors.Join(err, redirectSrv.Close())
+		err = errors.Join(err, mainSrv.Close(), redirectSrv.Close())
+		<-redirectDone
+		return err
 	case sigCaught := <-sigs:
 		slog.NewLogLogger(o.Logger.Handler(), log.LevelImmediate).Println("server got shutdown signal.",
 			"signal =", fmt.Sprintf("%v.", sigCaught),
@@ -184,15 +191,24 @@ func run(h http.Handler, o config.Opts, sigs <-chan os.Signal) error {
 	// - https://twitter.com/thockin/status/1560398974929973248
 	select {
 	case err := <-serveErr:
-		return errors.Join(err, redirectSrv.Close())
+		err = errors.Join(err, mainSrv.Close(), redirectSrv.Close())
+		<-redirectDone
+		return err
 	case <-time.After(o.DrainDuration):
 	}
 
-	// This should not be derived from ctx, which is the base context of in-flight requests.
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), o.ShutdownTimeout)
+	shutdownCtx, shutdownCancel := context.WithTimeout(
+		// This should not be derived from ctx, which is the base context of in-flight requests.
+		context.Background(), o.ShutdownTimeout,
+	)
 	defer shutdownCancel()
 
-	if err := shutdown(shutdownCtx, server, redirectSrv); err != nil {
+	err := shutdown(shutdownCtx, mainSrv, redirectSrv)
+	<-redirectDone
+	if errS := <-serveErr; !errors.Is(errS, http.ErrServerClosed) {
+		err = errors.Join(err, errS)
+	}
+	if err != nil {
 		o.Logger.Error("server shutdown error", "error", err)
 		return err
 	}
