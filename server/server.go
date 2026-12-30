@@ -136,7 +136,7 @@ func Run(h http.Handler, o config.Opts) error {
 		},
 	}
 
-	sigHandler(server, ctx, cancel, o.Logger, o.DrainTimeout)
+	sigHandler(ctx, server, cancel, o.Logger, o.DrainTimeout)
 
 	err := serve(ctx, server, o)
 	if !errors.Is(err, http.ErrServerClosed) {
@@ -151,8 +151,8 @@ func Run(h http.Handler, o config.Opts) error {
 }
 
 func sigHandler(
-	srv *http.Server,
 	ctx context.Context,
+	srv *http.Server,
 	cancel context.CancelFunc,
 	logger *slog.Logger,
 	drainDur time.Duration,
