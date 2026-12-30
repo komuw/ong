@@ -169,7 +169,7 @@ func TestManager(t *testing.T) {
 		attest.Ok(t, err)
 		attest.NotZero(t, m)
 		attest.NotZero(t, m.cache)
-		attest.NotZero(t, m.email)
+		attest.NotZero(t, m.acmeEmail)
 		attest.NotZero(t, m.diskCacheDir)
 		attest.Equal(t, m.diskCacheDir, testDiskCache)
 

@@ -77,8 +77,8 @@ func Validate(domain string) error {
 // It should be called once and then the returned function can be called per request.
 //
 // GetCertificate panics on error, however the returned function handles errors normally.
-func GetCertificate(tlsHosts []string, email, acmeDirectoryUrl string, l *slog.Logger) (_ func(hello *tls.ClientHelloInfo) (*tls.Certificate, error), _ error) {
-	man, err := initManager(tlsHosts, email, acmeDirectoryUrl, l)
+func GetCertificate(tlsHosts []string, acmeEmail, acmeDirectoryUrl string, l *slog.Logger) (_ func(hello *tls.ClientHelloInfo) (*tls.Certificate, error), _ error) {
+	man, err := initManager(tlsHosts, acmeEmail, acmeDirectoryUrl, l)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +272,7 @@ type manager struct {
 	// See: [certIsValid]
 	// +checklocks:mu
 	cache            *certCache
-	email            string
+	acmeEmail        string
 	acmeDirectoryUrl string
 	diskCacheDir     string
 	// +checklocks:mu
@@ -293,7 +293,7 @@ type manager struct {
 
 // initManager is only used in tests. Use [GetCertificate] instead.
 // The optional argument testDiskCache is only used for internal test purposes.
-func initManager(tlsHosts []string, email, acmeDirectoryUrl string, l *slog.Logger, testDiskCache ...string) (*manager, error) {
+func initManager(tlsHosts []string, acmeEmail, acmeDirectoryUrl string, l *slog.Logger, testDiskCache ...string) (*manager, error) {
 	diskCacheDir := ""
 
 	if len(testDiskCache) > 0 && !testing.Testing() {
@@ -335,7 +335,7 @@ func initManager(tlsHosts []string, email, acmeDirectoryUrl string, l *slog.Logg
 
 	return &manager{
 		cache:            c,
-		email:            email,
+		acmeEmail:        acmeEmail,
 		acmeDirectoryUrl: acmeDirectoryUrl,
 		diskCacheDir:     diskCacheDir,
 		hp:               hp,
@@ -458,7 +458,7 @@ func (m *manager) fromAcme(ctx context.Context, domain string) (_ *tls.Certifica
 		}
 	}()
 
-	email := m.email
+	acmeEmail := m.acmeEmail
 	accountKeyPath := filepath.Join(m.diskCacheDir, accountKeyFileName)
 
 	accountPrivKey, errA := getEcdsaPrivKey(accountKeyPath)
@@ -477,7 +477,7 @@ func (m *manager) fromAcme(ctx context.Context, domain string) (_ *tls.Certifica
 		return nil, errC
 	}
 
-	actResponse, errD := getAccount(ctx, directoryResponse.NewAccountURL, directoryResponse.NewNonceURL, email, accountPrivKey, m.l)
+	actResponse, errD := getAccount(ctx, directoryResponse.NewAccountURL, directoryResponse.NewNonceURL, acmeEmail, accountPrivKey, m.l)
 	if errD != nil {
 		return nil, errD
 	}

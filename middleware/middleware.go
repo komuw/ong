@@ -53,7 +53,7 @@ func allDefaultMiddlewares(
 	domain := o.Domain
 	httpsPort := o.HttpsPort
 	secretKey := o.SecretKey
-	strategy := o.Strategy
+	clientIpStrategy := o.ClientIpStrategy
 
 	// logger
 	l := o.Logger
@@ -83,7 +83,7 @@ func allDefaultMiddlewares(
 
 	// session
 	sessionCookieDuration := o.SessionCookieDuration
-	SessionAntiReplayFunc := o.SessionAntiReplayFunc
+	sessionAntiReplayFunc := o.SessionAntiReplayFunc
 
 	// The way the middlewares are layered is:
 	// 1.  trace on outer most since we need to add logID's earliest for use by inner middlewares.
@@ -154,7 +154,7 @@ func allDefaultMiddlewares(
 																wrappedHandler,
 																string(secretKey),
 																sessionCookieDuration,
-																SessionAntiReplayFunc,
+																sessionAntiReplayFunc,
 															),
 															// ),
 															trustedCsrfOrigins,
@@ -189,7 +189,7 @@ func allDefaultMiddlewares(
 					l,
 				),
 			),
-			strategy,
+			clientIpStrategy,
 		),
 	)
 }

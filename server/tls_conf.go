@@ -35,7 +35,7 @@ func getTlsConfig(o config.Opts) (c *tls.Config, e error) {
 		// You need to call it once instead of per request.
 		// See: https://github.com/komuw/ong/issues/296
 		getCert, errA := acme.GetCertificate(
-			o.Tls.Hosts,
+			o.Tls.TlsHosts,
 			o.Tls.AcmeEmail,
 			o.Tls.AcmeDirectoryUrl,
 			o.Logger,
@@ -68,7 +68,7 @@ func getTlsConfig(o config.Opts) (c *tls.Config, e error) {
 					ef := fmt.Errorf(
 						"ong/server: failed to get certificate from ACME. acmeDirectoryUrl=%s, tlsHosts=%v, tls.ClientHelloInfo.ServerName=%s, clientIP=%s, clientFingerPrint=%s, : %w",
 						o.Tls.AcmeDirectoryUrl,
-						o.Tls.Hosts,
+						o.Tls.TlsHosts,
 						info.ServerName,
 						info.Conn.RemoteAddr(),
 						p,

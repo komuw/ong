@@ -3,6 +3,9 @@
 Most recent version is listed first.  
 
 
+# v0.1.31
+- ong/config: Use consisent names for each option: https://github.com/komuw/ong/pull/507
+
 # v0.1.30
 - ong/mux: Compare all path segments instead of only the first segment: https://github.com/komuw/ong/commit/99d159cb7ec14cfa312cbf92898198a510ab7a7c 
 

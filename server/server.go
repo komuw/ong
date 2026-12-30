@@ -136,7 +136,7 @@ func Run(h http.Handler, o config.Opts) error {
 		},
 	}
 
-	sigHandler(server, ctx, cancel, o.Logger, o.DrainTimeout)
+	sigHandler(ctx, server, cancel, o.Logger, o.DrainDuration)
 
 	err := serve(ctx, server, o)
 	if !errors.Is(err, http.ErrServerClosed) {
@@ -151,11 +151,11 @@ func Run(h http.Handler, o config.Opts) error {
 }
 
 func sigHandler(
-	srv *http.Server,
 	ctx context.Context,
+	srv *http.Server,
 	cancel context.CancelFunc,
 	logger *slog.Logger,
-	drainDur time.Duration,
+	drainDuration time.Duration,
 ) {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, unix.SIGTERM, unix.SIGINT, unix.SIGQUIT, unix.SIGHUP)
@@ -167,7 +167,7 @@ func sigHandler(
 		sl := slog.NewLogLogger(logger.Handler(), log.LevelImmediate)
 		sl.Println("server got shutdown signal.",
 			"signal =", fmt.Sprintf("%v.", sigCaught),
-			"shutdownDuration =", drainDur.String(),
+			"drainDuration =", drainDuration.String(),
 		)
 
 		{
@@ -179,7 +179,7 @@ func sigHandler(
 			// This sleep here, minimizes the duration of that race condition.
 			// - https://twitter.com/ProgrammerDude/status/1660238268863066114
 			// - https://twitter.com/thockin/status/1560398974929973248
-			time.Sleep(drainDur)
+			time.Sleep(drainDuration)
 		}
 
 		err := srv.Shutdown(ctx)

@@ -80,7 +80,7 @@ func validateAllowedMethods(allowedMethods []string) error {
 	return nil
 }
 
-func validateAllowedRequestHeaders(allowedHeaders []string) error {
+func validateAllowedHeaders(allowedHeaders []string) error {
 	// There are some headers that are disallowed.
 	// https://fetch.spec.whatwg.org/#terminology-headers
 	for _, h := range allowedHeaders {
