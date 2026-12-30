@@ -502,7 +502,7 @@ func CertOpts(
 
 		// middleware
 		secretKey,
-		clientip.DirectIpStrategy,
+		clientIpStrategy,
 		nil,
 		DefaultRateLimit,
 		DefaultLoadShedSamplingPeriod,
@@ -563,7 +563,7 @@ func AcmeOpts(
 
 		// middleware
 		secretKey,
-		clientip.DirectIpStrategy,
+		clientIpStrategy,
 		nil,
 		DefaultRateLimit,
 		DefaultLoadShedSamplingPeriod,
@@ -623,7 +623,7 @@ func LetsEncryptOpts(
 
 		// middleware
 		secretKey,
-		clientip.DirectIpStrategy,
+		clientIpStrategy,
 		nil,
 		DefaultRateLimit,
 		DefaultLoadShedSamplingPeriod,
@@ -1058,6 +1058,9 @@ func (o Opts) Equal(other Opts) bool {
 			return false
 		}
 		if o.serverOpts.ReadHeaderTimeout != other.serverOpts.ReadHeaderTimeout {
+			return false
+		}
+		if o.serverOpts.ReadTimeout != other.serverOpts.ReadTimeout {
 			return false
 		}
 		if o.serverOpts.WriteTimeout != other.serverOpts.WriteTimeout {
