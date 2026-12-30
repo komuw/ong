@@ -473,6 +473,7 @@ func BenchmarkAllMiddlewares(b *testing.B) {
 		1*time.Second,
 		1*time.Second,
 		10*time.Second,
+		11*time.Second,
 		"",
 		"",
 		"acme@example.org",

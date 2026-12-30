@@ -155,7 +155,7 @@ const (
 	// DefaultServerLogLevel is the log level of the logger that will be passed into [http.Server.ErrorLog], if no custom value is provided.
 	DefaultServerLogLevel = slog.LevelInfo
 
-	// DefaultDrainDuration is used to determine the shutdown duration if a custom one is not provided.
+	// DefaultDrainDuration is the duration to wait for between receiving a shutdown signal and starting to shutdown the server, if a custom one is not provided.
 	DefaultDrainDuration = 13 * time.Second
 
 	// LetsEncryptProductionUrl is the URL of [letsencrypt's] certificate authority directory endpoint for production.
@@ -169,7 +169,9 @@ const (
 	defaultReadTimeout       = defaultReadHeaderTimeout + (1 * time.Second)
 	defaultWriteTimeout      = defaultReadTimeout + (1 * time.Second)
 	defaultHandlerTimeout    = defaultWriteTimeout + (10 * time.Second)
-	defaultIdleTimeout       = defaultHandlerTimeout + (100 * time.Second)
+	// defaultShutdownTimeout is the default maximum duration to wait for in-flight requests to complete, once drainDuration has elapsed.
+	defaultShutdownTimeout = defaultHandlerTimeout + (1 * time.Second)
+	defaultIdleTimeout     = defaultHandlerTimeout + (100 * time.Second)
 )
 
 // Opts are the various parameters(optionals) that can be used to configure ong.
@@ -254,6 +256,9 @@ func (o Opts) GoString() string {
 // idleTimeout is the maximum amount of time to wait for the next request when keep-alives are enabled.
 // drainDuration is the duration to wait for after receiving a shutdown signal and actually starting to shutdown the server.
 // This is important especially in applications running in places like kubernetes.
+// The server continues to accept requests during this duration.
+// shutdownTimeout is the maximum duration to wait for in-flight requests to complete, once drainDuration has elapsed.
+// Requests that are still in-flight after that are cut off. It should be greater than writeTimeout and the duration of the slowest handler.
 //
 // certFile is a path to a tls certificate.
 // keyFile is a path to a tls key.
@@ -305,6 +310,7 @@ func New(
 	writeTimeout time.Duration,
 	idleTimeout time.Duration,
 	drainDuration time.Duration,
+	shutdownTimeout time.Duration,
 	certFile string,
 	keyFile string,
 	acmeEmail string,
@@ -350,6 +356,7 @@ func New(
 			writeTimeout,
 			idleTimeout,
 			drainDuration,
+			shutdownTimeout,
 			certFile,
 			keyFile,
 			acmeEmail,
@@ -407,6 +414,7 @@ func WithOpts(
 		defaultWriteTimeout,
 		defaultIdleTimeout,
 		DefaultDrainDuration,
+		defaultShutdownTimeout,
 		certFile,
 		keyFile,
 		"",
@@ -468,6 +476,7 @@ func DevOpts(logger *slog.Logger, secretKey string) Opts {
 		defaultWriteTimeout,
 		defaultIdleTimeout,
 		DefaultDrainDuration,
+		defaultShutdownTimeout,
 		certFile,
 		keyFile,
 		"",
@@ -526,6 +535,7 @@ func CertOpts(
 		defaultWriteTimeout,
 		defaultIdleTimeout,
 		DefaultDrainDuration,
+		defaultShutdownTimeout,
 		certFile,
 		keyFile,
 		"",
@@ -587,6 +597,7 @@ func AcmeOpts(
 		defaultWriteTimeout,
 		defaultIdleTimeout,
 		DefaultDrainDuration,
+		defaultShutdownTimeout,
 		"",
 		"",
 		acmeEmail,
@@ -647,6 +658,7 @@ func LetsEncryptOpts(
 		defaultWriteTimeout,
 		defaultIdleTimeout,
 		DefaultDrainDuration,
+		defaultShutdownTimeout,
 		"",
 		"",
 		acmeEmail,
@@ -919,6 +931,7 @@ type serverOpts struct {
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
 	DrainDuration     time.Duration
+	ShutdownTimeout   time.Duration
 
 	Tls tlsOpts
 
@@ -940,6 +953,7 @@ func newServerOpts(
 	writeTimeout time.Duration,
 	idleTimeout time.Duration,
 	drainDuration time.Duration,
+	shutdownTimeout time.Duration,
 	certFile string,
 	keyFile string,
 	acmeEmail string, // if present, tls will be served from acme certificates.
@@ -985,6 +999,7 @@ func newServerOpts(
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 		DrainDuration:     drainDuration,
+		ShutdownTimeout:   shutdownTimeout,
 
 		Tls: tlsOpts{
 			CertFile:              certFile,
@@ -1015,6 +1030,7 @@ func (s serverOpts) String() string {
   WriteTimeout: %v,
   IdleTimeout: %v,
   DrainDuration: %v,
+  ShutdownTimeout: %v,
   Tls: %v,
   Host: %v,
   ServerPort: %v,
@@ -1030,6 +1046,7 @@ func (s serverOpts) String() string {
 		s.WriteTimeout,
 		s.IdleTimeout,
 		s.DrainDuration,
+		s.ShutdownTimeout,
 		s.Tls,
 		s.Host,
 		s.ServerPort,
@@ -1070,6 +1087,9 @@ func (o Opts) Equal(other Opts) bool {
 			return false
 		}
 		if o.serverOpts.DrainDuration != other.serverOpts.DrainDuration {
+			return false
+		}
+		if o.serverOpts.ShutdownTimeout != other.serverOpts.ShutdownTimeout {
 			return false
 		}
 		if o.serverOpts.Host != other.serverOpts.Host {

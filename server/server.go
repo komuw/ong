@@ -10,8 +10,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,7 +34,16 @@ import (
 // Likewise, if the Opts include an acmeEmail address, the server will accept https traffic and automatically handle http->https redirect.
 //
 // The server shuts down cleanly after receiving any termination signal.
+// Run returns once in-flight requests have completed, or with an error if they do not complete within the shutdown timeout.
 func Run(h http.Handler, o config.Opts) error {
+	sigCtx, stop := signal.NotifyContext(context.Background(), unix.SIGTERM, unix.SIGINT, unix.SIGQUIT, unix.SIGHUP)
+	defer stop()
+
+	return run(sigCtx, h, o)
+}
+
+// run is like [Run], except that it shuts down when sigCtx is cancelled.
+func run(sigCtx context.Context, h http.Handler, o config.Opts) error {
 	_ = automax.SetMem()
 
 	{ // Add handlers.
@@ -96,7 +105,10 @@ func Run(h http.Handler, o config.Opts) error {
 	if errTc != nil {
 		return errTc
 	}
-	server := &http.Server{
+
+	// srv serves both the https and the redirect listeners.
+	// For HTTP/2 to work irrespective of which one is served first, TLSConfig.NextProtos has to contain "h2".
+	srv := &http.Server{
 		Addr:      o.ServerPort,
 		TLSConfig: tlsConf,
 
@@ -136,111 +148,75 @@ func Run(h http.Handler, o config.Opts) error {
 		},
 	}
 
-	sigHandler(ctx, server, cancel, o.Logger, o.DrainDuration)
-
-	err := serve(ctx, server, o)
-	if !errors.Is(err, http.ErrServerClosed) {
-		// The docs for http.server.Shutdown() says:
-		//   When Shutdown is called, Serve/ListenAndServe/ListenAndServeTLS immediately return ErrServerClosed.
-		//   Make sure the program doesn't exit and waits instead for Shutdown to return.
-		//
-		return err // already wrapped in the `serve` func.
+	listener, err := listenerConfig().Listen(ctx, o.Network, o.ServerAddress)
+	if err != nil {
+		return err
 	}
+	defer listener.Close()
 
-	return nil
-}
+	logger := slog.NewLogLogger(o.Logger.Handler(), log.LevelImmediate)
 
-func sigHandler(
-	ctx context.Context,
-	srv *http.Server,
-	cancel context.CancelFunc,
-	logger *slog.Logger,
-	drainDuration time.Duration,
-) {
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, unix.SIGTERM, unix.SIGINT, unix.SIGQUIT, unix.SIGHUP)
-	go func() {
-		defer cancel()
-
-		sigCaught := <-sigs
-
-		sl := slog.NewLogLogger(logger.Handler(), log.LevelImmediate)
-		sl.Println("server got shutdown signal.",
-			"signal =", fmt.Sprintf("%v.", sigCaught),
-			"drainDuration =", drainDuration.String(),
-		)
-
-		{
-			// If your app is running in kubernetes(k8s), if a pod is deleted;
-			// (a) it gets deleted from service endpoints.
-			// (b) it receives a SIGTERM from kubelet.
-			// (a) & (b) are done concurrently. Thus (b) can occur before (a);
-			// if that is the case; your app will shutdown while k8s is still sending traffic to it.
-			// This sleep here, minimizes the duration of that race condition.
-			// - https://twitter.com/ProgrammerDude/status/1660238268863066114
-			// - https://twitter.com/thockin/status/1560398974929973248
-			time.Sleep(drainDuration)
-		}
-
-		err := srv.Shutdown(ctx)
-		if err != nil {
-			logger.Error("server shutdown error", "error", err)
-		}
-	}()
-}
-
-func serve(ctx context.Context, srv *http.Server, o config.Opts) error {
-	{
-		// HTTP(non-tls) LISTERNER:
-		redirectSrv := &http.Server{
-			Addr:              fmt.Sprintf("%s%s", o.Host, o.HttpPort),
-			Handler:           srv.Handler,
-			ReadHeaderTimeout: o.ReadHeaderTimeout,
-			ReadTimeout:       o.ReadTimeout,
-			WriteTimeout:      o.WriteTimeout,
-			IdleTimeout:       o.IdleTimeout,
-			ErrorLog:          slog.NewLogLogger(o.Logger.Handler(), o.ServerLogLevel),
-			BaseContext:       func(net.Listener) context.Context { return ctx },
-		}
-		go func() {
-			redirectSrvCfg := listenerConfig()
-			redirectSrvListener, errL := redirectSrvCfg.Listen(ctx, "tcp", redirectSrv.Addr)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(
+		func() {
+			redirectAddr := fmt.Sprintf("%s%s", o.Host, o.HttpPort)
+			redirectListener, errL := listenerConfig().Listen(ctx, "tcp", redirectAddr)
 			if errL != nil {
 				o.Logger.Error("redirect server, unable to create listener", "error", errL)
 				return
 			}
 
-			slog.NewLogLogger(o.Logger.Handler(), log.LevelImmediate).
-				Printf("redirect server listening at %s", redirectSrv.Addr)
-			errRedirectSrv := redirectSrv.Serve(redirectSrvListener)
-			if errRedirectSrv != nil {
-				o.Logger.Error("unable to start redirect server", "error", errRedirectSrv)
+			logger.Printf("redirect server listening at %s", redirectAddr)
+			if errR := srv.Serve(redirectListener); !errors.Is(errR, http.ErrServerClosed) {
+				o.Logger.Error("redirect server error", "error", errR)
 			}
-		}()
+		},
+	)
+
+	shutdownErr := make(chan error, 1)
+	stopShutdown := context.AfterFunc(
+		sigCtx,
+		func() {
+			logger.Println("server got shutdown signal.",
+				"cause =", fmt.Sprintf("%v.", context.Cause(sigCtx)),
+				"drainDuration =", o.DrainDuration.String()+".",
+				"shutdownTimeout =", o.ShutdownTimeout.String(),
+			)
+
+			// If your app is running in kubernetes(k8s), if a pod is deleted;
+			// (a) it gets deleted from service endpoints.
+			// (b) it receives a SIGTERM from kubelet.
+			// (a) & (b) are done concurrently. Thus (b) can occur before (a);
+			// if that is the case; your app will shutdown while k8s is still sending traffic to it.
+			// This wait here, minimizes the duration of that race condition.
+			// - https://twitter.com/ProgrammerDude/status/1660238268863066114
+			// - https://twitter.com/thockin/status/1560398974929973248
+			time.Sleep(o.DrainDuration)
+
+			// This should not be derived from ctx, which is the base context of in-flight requests.
+			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), o.ShutdownTimeout)
+			defer shutdownCancel()
+			shutdownErr <- srv.Shutdown(shutdownCtx)
+		},
+	)
+	defer stopShutdown()
+
+	logger.Printf("https server listening at %s", o.ServerAddress)
+	errS := srv.ServeTLS(
+		&fingerListener{listener},
+		// use empty cert & key. they will be picked from `srv.TLSConfig`
+		"", "",
+	)
+	if errors.Is(errS, http.ErrServerClosed) {
+		// ServeTLS returns as soon as Shutdown is called. Wait for in-flight requests to complete.
+		errS = <-shutdownErr
+	}
+	if errS != nil {
+		return fmt.Errorf("ong/server: %w", errors.Join(errS, srv.Close()))
 	}
 
-	{
-		// HTTPS(tls) LISTERNER:
-		cfg := listenerConfig()
-		cl, err := cfg.Listen(ctx, o.Network, o.ServerAddress)
-		if err != nil {
-			return err
-		}
-
-		l := &fingerListener{cl}
-
-		slog.NewLogLogger(o.Logger.Handler(), log.LevelImmediate).Printf("https server listening at %s", o.ServerAddress)
-		if errS := srv.ServeTLS(
-			l,
-			// use empty cert & key. they will be picked from `srv.TLSConfig`
-			"",
-			"",
-		); errS != nil {
-			return errS
-		}
-	}
-
-	return nil
+	return errS
 }
 
 // listenerConfig creates a net listener config that reuses address and port.

@@ -19,9 +19,6 @@ func TestCreateDevCertKey(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 
-		os.Remove(certPath)
-		os.Remove(keyPath)
-
 		l := log.New(context.Background(), &bytes.Buffer{}, 500)
 		_, _ = createDevCertKey(l)
 

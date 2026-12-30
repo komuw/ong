@@ -83,6 +83,8 @@ func ExampleNew() {
 		4*time.Minute,
 		// The duration to wait for after receiving a shutdown signal and actually starting to shutdown the server.
 		17*time.Second,
+		// The maximum duration to wait for in-flight requests to complete during shutdown.
+		15*time.Second,
 		// Tls certificate and key. This are set to empty string since we wont be using them.
 		"",
 		"",
