@@ -4,9 +4,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +28,7 @@ import (
 	"github.com/komuw/ong/mux"
 
 	"go.akshayshah.org/attest"
+	"golang.org/x/sys/unix"
 )
 
 // todo: enable this.
@@ -323,6 +332,363 @@ func TestServer(t *testing.T) {
 		}
 		wg.Wait()
 	})
+}
+
+// shutdownServer is a server, started by calling [run], that is used to test shutdown.
+type shutdownServer struct {
+	httpsPort    uint16
+	redirectPort uint16
+	// stop has the same effect as sending a termination signal.
+	stop context.CancelFunc
+	// inFlight receives a value each time a request to `/slow` is being handled.
+	inFlight chan struct{}
+	// release lets the requests to `/slow` complete.
+	release context.CancelFunc
+	// done receives the result of [run].
+	done chan error
+}
+
+func (s *shutdownServer) httpsUrl(uri string) string {
+	return fmt.Sprintf("https://127.0.0.1:%d%s", s.httpsPort, uri)
+}
+
+func (s *shutdownServer) redirectUrl(uri string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d%s", s.redirectPort, uri)
+}
+
+// get sends a request using a new connection. It returns the response body.
+func (s *shutdownServer) get(url string) (string, error) {
+	tr := &http.Transport{
+		// since we are using self-signed certificates, we need to skip verification.
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+		ForceAttemptHTTP2: true,
+	}
+	defer tr.CloseIdleConnections()
+
+	res, err := (&http.Client{Transport: tr, Timeout: 20 * time.Second}).Get(url)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+
+	rb, err := io.ReadAll(res.Body)
+	return string(rb), err
+}
+
+// startSlow sends a request to `/slow` and waits until it is in-flight.
+func (s *shutdownServer) startSlow(t *testing.T, url string) <-chan error {
+	t.Helper()
+
+	res := make(chan error, 1)
+	go func() {
+		_, err := s.get(url)
+		res <- err
+	}()
+
+	select {
+	case <-s.inFlight:
+	case err := <-res:
+		t.Fatalf("request to %s ended before it was in-flight: %v", url, err)
+	}
+
+	return res
+}
+
+// await waits for port to either accept or refuse connections.
+// It is used instead of [tst.Ping] since that does not close its connections, and those delay shutdown.
+func (s *shutdownServer) await(t *testing.T, port uint16, accept bool) {
+	t.Helper()
+
+	for range 100 {
+		if isListening(port) == accept {
+			return
+		}
+		// Polling often leaves many connections in TIME_WAIT. Their ports can not then be used by other tests.
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("port %d did not get to the state; accept=%v", port, accept)
+}
+
+func isListening(port uint16) bool {
+	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 1*time.Second)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+// breakListener makes the listener on the given port to permanently fail with [unix.EINVAL].
+func breakListener(t *testing.T, port uint16) {
+	t.Helper()
+
+	if runtime.GOOS != "linux" {
+		t.Skip("needs /proc and the linux behaviour of shutdown(2) for listeners")
+	}
+
+	fds, err := os.ReadDir("/proc/self/fd")
+	attest.Ok(t, err)
+
+	for _, v := range fds {
+		fd, err := strconv.Atoi(v.Name())
+		attest.Ok(t, err)
+
+		if ok, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ACCEPTCONN); err != nil || ok != 1 {
+			continue
+		}
+
+		addr, err := unix.Getsockname(fd)
+		if err != nil {
+			continue
+		}
+
+		if a, ok := addr.(*unix.SockaddrInet4); ok && a.Port == int(port) {
+			attest.Ok(t, unix.Shutdown(fd, unix.SHUT_RDWR))
+			return
+		}
+	}
+	t.Fatalf("found no listener for port %d", port)
+}
+
+// createTestCert is used since the certificate created by [config.WithOpts] is shared with,
+// and can be deleted by, the tests of other packages.
+func createTestCert(t *testing.T) (certFile, keyFile string) {
+	t.Helper()
+
+	ts := httptest.NewTLSServer(nil)
+	defer ts.Close()
+	cert := ts.TLS.Certificates[0]
+
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	attest.Ok(t, err)
+
+	dir := t.TempDir()
+	certFile, keyFile = filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	attest.Ok(t, os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}), 0o600))
+	attest.Ok(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0o600))
+
+	return certFile, keyFile
+}
+
+func TestShutdown(t *testing.T) {
+	t.Parallel()
+
+	l := log.New(context.Background(), &bytes.Buffer{}, 500)
+	certFile, keyFile := createTestCert(t)
+
+	const (
+		// returnTimeout is the maximum duration to wait for `run` to return.
+		returnTimeout = 20 * time.Second
+		// never is longer than returnTimeout. Thus a test fails if `run` waits for a duration that is set to it.
+		never = 10 * time.Minute
+	)
+
+	tests := []struct {
+		name            string
+		drainDuration   time.Duration
+		shutdownTimeout time.Duration
+		// These ports are already in use when the server starts.
+		httpsPortInUse    bool
+		redirectPortInUse bool
+		stopBeforeStart   bool
+		// act is called after the server is started.
+		act     func(t *testing.T, s *shutdownServer)
+		wantErr error
+	}{
+		{
+			name:            "in-flight requests complete",
+			drainDuration:   1 * time.Second,
+			shutdownTimeout: never,
+			act: func(t *testing.T, s *shutdownServer) {
+				s.await(t, s.httpsPort, true)
+				s.await(t, s.redirectPort, true)
+				httpsRes := s.startSlow(t, s.httpsUrl("/slow"))
+				redirectRes := s.startSlow(t, s.redirectUrl("/slow"))
+
+				s.stop()
+
+				{ // new requests are served during the drain duration.
+					proto, err := s.get(s.httpsUrl("/"))
+					attest.Ok(t, err)
+					attest.Equal(t, proto, "HTTP/2.0")
+
+					proto, err = s.get(s.redirectUrl("/"))
+					attest.Ok(t, err)
+					attest.Equal(t, proto, "HTTP/1.1")
+				}
+
+				s.await(t, s.httpsPort, false)
+				s.await(t, s.redirectPort, false)
+				select {
+				case err := <-s.done:
+					t.Fatalf("run returned while requests are in-flight: %v", err)
+				case <-time.After(200 * time.Millisecond):
+				}
+
+				s.release()
+				attest.Ok(t, <-httpsRes)
+				attest.Ok(t, <-redirectRes)
+			},
+		},
+		{
+			name:            "stuck https request is cut off",
+			shutdownTimeout: 200 * time.Millisecond,
+			act: func(t *testing.T, s *shutdownServer) {
+				s.await(t, s.httpsPort, true)
+				res := s.startSlow(t, s.httpsUrl("/slow"))
+				s.stop()
+				attest.Error(t, <-res)
+			},
+			wantErr: context.DeadlineExceeded,
+		},
+		{
+			name:            "stuck redirect request is cut off",
+			shutdownTimeout: 200 * time.Millisecond,
+			act: func(t *testing.T, s *shutdownServer) {
+				s.await(t, s.redirectPort, true)
+				res := s.startSlow(t, s.redirectUrl("/slow"))
+				s.stop()
+				attest.Error(t, <-res)
+			},
+			wantErr: context.DeadlineExceeded,
+		},
+		{
+			name:            "signal before start",
+			shutdownTimeout: never,
+			stopBeforeStart: true,
+			act:             func(t *testing.T, s *shutdownServer) {},
+		},
+		{
+			name:            "https port in use",
+			drainDuration:   never,
+			shutdownTimeout: never,
+			httpsPortInUse:  true,
+			act:             func(t *testing.T, s *shutdownServer) {},
+			wantErr:         unix.EADDRINUSE,
+		},
+		{
+			name:              "redirect port in use",
+			shutdownTimeout:   never,
+			redirectPortInUse: true,
+			act: func(t *testing.T, s *shutdownServer) {
+				s.await(t, s.httpsPort, true)
+				_, err := s.get(s.httpsUrl("/"))
+				attest.Ok(t, err)
+				s.stop()
+			},
+		},
+		{
+			name:            "https failure while running returns at once",
+			drainDuration:   never,
+			shutdownTimeout: never,
+			act: func(t *testing.T, s *shutdownServer) {
+				s.await(t, s.httpsPort, true)
+				res := s.startSlow(t, s.httpsUrl("/slow"))
+				breakListener(t, s.httpsPort)
+				attest.Error(t, <-res)
+			},
+			wantErr: unix.EINVAL,
+		},
+		{
+			name:            "https failure during drain returns at once",
+			drainDuration:   never,
+			shutdownTimeout: never,
+			act: func(t *testing.T, s *shutdownServer) {
+				s.await(t, s.httpsPort, true)
+				s.stop()
+				_, err := s.get(s.httpsUrl("/"))
+				attest.Ok(t, err)
+				breakListener(t, s.httpsPort)
+			},
+			wantErr: unix.EINVAL,
+		},
+	}
+
+	// The server sets SO_REUSEPORT. Thus if two tests got the same port, they would receive each other's connections.
+	usedPorts := map[uint16]bool{}
+	getPort := func() uint16 {
+		for {
+			if p := tst.GetPort(); !usedPorts[p] {
+				usedPorts[p] = true
+				return p
+			}
+		}
+	}
+
+	for _, tt := range tests {
+		httpsPort := getPort()
+		// The default, httpsPort-1, is often in use by the outgoing connections of tests.
+		redirectPort := getPort()
+
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			o := config.WithOpts("localhost", httpsPort, tst.SecretKey(), config.DirectIpStrategy, l)
+			o.HttpPort = fmt.Sprintf(":%d", redirectPort)
+			o.Tls.CertFile, o.Tls.KeyFile = certFile, keyFile
+			o.DrainDuration, o.ShutdownTimeout = tt.drainDuration, tt.shutdownTimeout
+			// These should not affect requests to `/slow`.
+			o.ReadTimeout, o.WriteTimeout = never, never
+
+			inUse := []net.Listener{}
+			for p, ok := range map[uint16]bool{httpsPort: tt.httpsPortInUse, redirectPort: tt.redirectPortInUse} {
+				if ok {
+					ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
+					attest.Ok(t, err)
+					defer ln.Close()
+					inUse = append(inUse, ln)
+				}
+			}
+
+			sigCtx, stop := context.WithCancel(context.Background())
+			defer stop()
+			releaseCtx, release := context.WithCancel(context.Background())
+			defer release()
+
+			s := &shutdownServer{
+				httpsPort:    httpsPort,
+				redirectPort: redirectPort,
+				stop:         stop,
+				inFlight:     make(chan struct{}, 1),
+				release:      release,
+				done:         make(chan error, 1),
+			}
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/slow" {
+					s.inFlight <- struct{}{}
+					<-releaseCtx.Done()
+					if r.Context().Err() != nil {
+						// The context of an in-flight request should not be cancelled during a graceful shutdown.
+						panic(http.ErrAbortHandler)
+					}
+				}
+				fmt.Fprint(w, r.Proto)
+			})
+
+			if tt.stopBeforeStart {
+				s.stop()
+			}
+			go func() { s.done <- run(sigCtx, h, o) }()
+			tt.act(t, s)
+
+			select {
+			case err := <-s.done:
+				if tt.wantErr == nil {
+					attest.Ok(t, err)
+				} else {
+					attest.ErrorIs(t, err, tt.wantErr)
+				}
+			case <-time.After(returnTimeout):
+				t.Fatalf("run did not return within %s", returnTimeout)
+			}
+
+			for _, ln := range inUse {
+				attest.Ok(t, ln.Close())
+			}
+			attest.False(t, isListening(httpsPort))
+			attest.False(t, isListening(redirectPort))
+		})
+	}
 }
 
 func benchmarkServerHandler(msg string) http.HandlerFunc {
