@@ -3,16 +3,8 @@
 Most recent version is listed first.  
 
 
-# Unreleased
-- ong/config: Use one name for each option. These are breaking changes:
-  - `Opts.DrainTimeout` is now `Opts.DrainDuration`.
-  - `ClientIPstrategy` is now `ClientIpStrategy`.
-  - `Opts.Strategy` is now `Opts.ClientIpStrategy`.
-  - `ProxyStrategy` is now `ProxyIpStrategy`.
-  - `Opts.Tls.Hosts` is now `Opts.Tls.TlsHosts`.
-- ong/server: The shutdown log message now uses `drainDuration` instead of `shutdownDuration`.
-- ong/config: `CertOpts`, `AcmeOpts` and `LetsEncryptOpts` now use the client IP strategy that you give them. Before, they always used `DirectIpStrategy`.
-- ong/config: `Opts.Equal` now compares `ReadTimeout`.
+# v0.1.31
+- ong/config: Use consisent names for each option: https://github.com/komuw/ong/pull/507
 
 # v0.1.30
 - ong/mux: Compare all path segments instead of only the first segment: https://github.com/komuw/ong/commit/99d159cb7ec14cfa312cbf92898198a510ab7a7c 
